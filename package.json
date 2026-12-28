@@ -1,0 +1,2 @@
+{ "name": "konfor-rota", "private": true, "type": "module",
+  "scripts": { "start": "node server.mjs", "test": "node --test", "derinlik": "node tools/derinlik-indir.mjs" } }
