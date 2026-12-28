@@ -1,0 +1,131 @@
+import { BOLGE as B, derinlikOku } from './bolge.js';
+import { etiket, havaAl, goreliYon } from './motor.js';
+import { TIPLER } from './tekne.js';
+const $ = s => document.querySelector(s), isci = new Worker('isci.js', { type: 'module' });
+const say = (x, n = 1) => x.toLocaleString('tr-TR', { minimumFractionDigits: n, maximumFractionDigits: n });
+const saat = h => new Date(h * 3600e3).toLocaleString('tr-TR', { timeZone: 'Europe/Istanbul', weekday: 'short', hour: '2-digit', minute: '2-digit' });
+const sure = h => { const d = Math.round(h * 60); return (d >= 60 ? (d / 60 | 0) + ' sa ' : '') + d % 60 + ' dk'; };
+const renk = J => J < 0.5 ? '#1b7f4d' : J < 1 ? '#5d9c23' : J < 1.7 ? '#d08a00' : J < 2.6 ? '#d2541b' : '#a3162e';
+const yerel = ms => new Date(ms + 3 * 3600e3).toISOString().slice(0, 16); // Türkiye sabit UTC+3
+const kutu = [[B.guney, B.bati], [B.kuzey, B.dogu]];
+const map = L.map('harita').fitBounds(kutu); if (map.getZoom() < 8) map.setZoom(8, { animate: false });
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 17, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> | Derinlik: EMODnet | Tahmin: <a href="https://open-meteo.com/">Open-Meteo</a>' }).addTo(map);
+const seamark = L.tileLayer('https://tiles.openseamap.org/seamark/{z}/{x}/{y}.png', { maxZoom: 17, attribution: '&copy; OpenSeaMap' }).addTo(map);
+L.rectangle(kutu, { fill: false, color: '#12303f', weight: 1, dashArray: '4 5', interactive: false }).addTo(map);
+const oklar = L.layerGroup().addTo(map), ruzgar = L.layerGroup().addTo(map), cizim = L.layerGroup().addTo(map);
+L.control.layers(null, { 'Rüzgâr okları': ruzgar, 'Dalga okları': oklar, 'Deniz işaretleri': seamark }).addTo(map);
+const acik = L.control({ position: 'bottomleft' }); acik.onAdd = () => { const d = L.DomUtil.create('div', 'aciklama'); d.innerHTML = '<span class="or">➤ Rüzgâr: ortalama/hamle, knot</span><br><span class="od">➤ Dalga: metre</span><br>Oklar gidiş yönünü gösterir. Kesikli çizgi: en kısa yol'; return d; }; acik.addTo(map);
+
+let uc = [null, null], hava, derin, no = 0;
+const ad = ['Kalkış', 'Varış'];
+function koy(i, ll) {
+  if (uc[i]) uc[i].setLatLng(ll);
+  else uc[i] = L.marker(ll, { draggable: true, title: ad[i], alt: ad[i] }).bindTooltip(ad[i], { permanent: true, direction: 'top', offset: [-15, -12] }).addTo(map).on('dragend', bayat);
+  bayat();
+}
+function bayat() { no++; cizim.clearLayers(); hizlar.clearLayers(); $('#sonuc').hidden = true; durum(uc[0] && uc[1] ? 'Hazır: rotayı çizebilirsin.' : uc[0] ? 'Şimdi varış noktasına tıkla.' : ''); }
+function durum(m, hata) { $('#durum').textContent = m; $('#durum').classList.toggle('hata', !!hata); }
+map.on('click', e => koy(uc[0] ? 1 : 0, e.latlng));
+$('#ters').onclick = () => { if (!uc[0] || !uc[1]) return durum('Önce iki noktayı da seç.', true); const a = uc[0].getLatLng(), b = uc[1].getLatLng(); koy(0, b); koy(1, a); };
+$('#konum').onclick = () => navigator.geolocation.getCurrentPosition(p => { const l = L.latLng(p.coords.latitude, p.coords.longitude);
+  if (!L.latLngBounds(kutu).contains(l)) return durum(`Konumun bu sürümün bölgesi dışında (${B.ad}).`, true); koy(0, l); map.panTo(l); }, () => durum('Konum alınamadı. Haritaya tıklayarak seçebilirsin.', true), { enableHighAccuracy: true, timeout: 15000 });
+
+const k = $('#kalkis'); k.value = yerel(Math.ceil(Date.now() / 3600e3) * 3600e3);
+const kalkis = () => Date.parse(k.value + ':00+03:00') / 3600e3;
+k.onchange = () => { bayat(); okCiz(); };
+const ozet = () => $('#ozet').textContent = `${say(+$('#boy').value)} x ${say(+$('#en').value)} m`;
+// Tekne seçimi: cins değişince tipik değerler gelir, hepsi telefonda hatırlanır
+const TEKNE = ['seyir', 'azami', 'boy', 'en', 'cekim', 'deplasman', 'yalpa'];
+$('#tip').innerHTML = Object.entries(TIPLER).map(([k, t]) => `<option value="${k}">${t.ad}</option>`).join('');
+const sakla = () => { try { localStorage.tekne = JSON.stringify({ tip: $('#tip').value, stabilizor: $('#stabilizor').checked, ...Object.fromEntries(TEKNE.map(i => [i, $('#' + i).value])) }); } catch {} };
+try { const t = JSON.parse(localStorage.tekne); if (TIPLER[t.tip]) { $('#tip').value = t.tip; TEKNE.forEach(i => $('#' + i).value = t[i] ?? ''); $('#stabilizor').checked = !!t.stabilizor; } } catch {}
+$('#tip').onchange = () => { const t = TIPLER[$('#tip').value]; TEKNE.forEach(i => $('#' + i).value = t[i] ?? ''); $('#stabilizor').checked = false; hizDenetle(); ozet(); sakla(); };
+const hizDenetle = () => $('#azami').setCustomValidity(+$('#azami').value < +$('#seyir').value ? 'Azami hız seyir hızından düşük olamaz.' : '');
+$('#form').addEventListener('input', e => { hizDenetle(); ozet(); sakla(); if (e.target !== k) bayat(); }); ozet();
+$('#form').addEventListener('invalid', e => { if (e.target.closest('details')) $('details').open = true; }, true);
+$('#form').onsubmit = e => { e.preventDefault(); hesapla(); };
+function hesapla() {
+  if (!uc[0] || !uc[1]) return durum('Haritada kalkış ve varış noktalarını seç.', true);
+  const s = i => +$('#' + i).value, nk = m => { const l = m.getLatLng(); return { lat: l.lat, lon: l.lng }; };
+  durum('Tahmin alınıyor ve rota hesaplanıyor…'); $('#sonuc').hidden = true; cizim.clearLayers(); hizlar.clearLayers();
+  isci.postMessage({ tur: 'rota', no: ++no, a: nk(uc[0]), b: nk(uc[1]), kalkis: kalkis(), agirlik: +$('[name=agirlik]:checked').value,
+    tekne: { tip: $('#tip').value, boy: s('boy'), en: s('en'), cekim: s('cekim'), deplasman: s('deplasman'), seyir: s('seyir'), azami: s('azami'), yalpa: s('yalpa') || 0, stabilizor: $('#stabilizor').checked } });
+}
+isci.onmessage = ({ data: d }) => {
+  if (d.tur === 'hava') { hava = d.hava; derin = d.derin; tahminYasi(d.alindi); return okCiz(); }
+  if (d.no !== undefined && d.no !== no) return; // eski istek
+  if (d.tur === 'hata') return durum(d.mesaj, true);
+  if (d.tur === 'rota') goster(d); else saatler(d.l);
+};
+isci.onerror = () => durum('Hesap motoru yüklenemedi. Sayfayı yenile.', true);
+isci.postMessage({ tur: 'hava' });
+map.on('zoomend', () => okCiz());
+function okCiz() {
+  oklar.clearLayers(); ruzgar.clearLayers(); if (!hava || !Number.isFinite(kalkis())) return;
+  const ad = .125 * Math.max(1, Math.ceil(66 / (.125 / 360 * 256 * 2 ** map.getZoom()))); // oklar üst üste binmesin
+  const ok = (lat, lon, u, v, yazi, renk, katman) => { if (derinlikOku(derin, lat, lon) >= 5) L.marker([lat, lon], { interactive: false, keyboard: false, icon: L.divIcon({ className: 'ok', iconSize: [40, 36], html: `<svg width="40" height="36" viewBox="0 0 40 36" aria-hidden="true"><g transform="rotate(${(Math.atan2(u, v) * 180 / Math.PI).toFixed(0)} 20 13)" stroke="${renk}" stroke-width="2.2" fill="none" opacity=".85"><path d="M20 22V4M15 9l5-5 5 5"/></g><text x="20" y="34" text-anchor="middle" font-size="11" font-weight="600" fill="${renk}" stroke="#fff" stroke-width="2.5" paint-order="stroke">${yazi}</text></svg>` }) }).addTo(katman); };
+  for (let lat = B.guney + ad / 4; lat < B.kuzey; lat += ad) for (let lon = B.bati + ad / 4; lon < B.dogu; lon += ad) {
+    const h = havaAl(hava, lat, lon, kalkis()); ok(lat, lon, h.ru, h.rv, `${say(Math.hypot(h.ru, h.rv), 0)}/${say(h.hm, 0)}`, '#7a1f7a', ruzgar);
+  }
+  for (let lat = B.guney + ad * .75; lat < B.kuzey; lat += ad) for (let lon = B.bati + ad * .75; lon < B.dogu; lon += ad) {
+    const h = havaAl(hava, lat, lon, kalkis()), [p, q] = h.dalga, a = p.H >= q.H ? p : q; ok(lat, lon, a.u, a.v, say(Math.hypot(p.H, q.H)), '#12415a', oklar);
+  }
+}
+const gelis = (u, v) => Math.atan2(u, v) * 180 / Math.PI + 180;
+const HAMLE_SERT = 27; // knot, yaklaşık 7 bofor
+let yas = 0, etiketler = [];
+const hizlar = L.layerGroup().addTo(map);
+function etiketCiz() { // hız etiketleri birbirini ve rotayı kapatmasın
+  hizlar.clearLayers(); if (!cizim.getLayers().length) return; const dolu = [];
+  for (const x of [...etiketler].sort((a, b) => b.mil - a.mil)) {
+    const o = [(x.a.lat + x.b.lat) / 2, (x.a.lon + x.b.lon) / 2], p = map.latLngToLayerPoint(o);
+    if (map.latLngToLayerPoint([x.a.lat, x.a.lon]).distanceTo(map.latLngToLayerPoint([x.b.lat, x.b.lon])) < 24 || dolu.some(q => Math.abs(q.x - p.x) < 54 && Math.abs(q.y - p.y) < 34)) continue;
+    dolu.push(p); L.marker(o, { interactive: false, keyboard: false, icon: L.divIcon({ className: 'hizet', iconSize: [46, 20], iconAnchor: [-8, 10], html: say(x.V, 0) + ' kn' }) }).addTo(hizlar);
+  }
+}
+map.on('zoomend', etiketCiz);
+function tahminYasi(t) { yas = (Date.now() - t) / 3600e3; }
+function goster({ r, k: kk, a, b, emniyet, yalpa, alindi }) {
+  tahminYasi(alindi);
+  const ll = p => [p.lat, p.lon], bc = r.bacaklar.filter((x, i, l) => x.mil >= .05 || l.length === 1);
+  if (kk) L.polyline([ll(kk.bacaklar[0].a), ...kk.bacaklar.map(x => ll(x.b))], { color: '#12303f', weight: 2, dashArray: '5 6', interactive: false }).addTo(cizim);
+  etiketler = [];
+  bc.forEach((x, i) => {
+    L.polyline([ll(x.a), ll(x.b)], { color: '#fff', weight: 8 }).addTo(cizim);
+    L.polyline([ll(x.a), ll(x.b)], { color: x.dar ? '#a3162e' : renk(x.J), weight: x.dar ? 4 : 5, dashArray: x.dar ? '3 7' : null }).bindTooltip(`Bacak ${i + 1}: ${say(x.V, 0)} kn, ${x.dar ? 'dar/sığ geçit, elle seyir' : etiket(x.J)}`).addTo(cizim);
+    etiketler.push(x);
+  });
+  uc.forEach((m, i) => { const s = i ? b : a, l = m.getLatLng(); if (Math.hypot(l.lat - s.lat, l.lng - s.lon) > 1e-4) L.polyline([l, ll(s)], { color: '#a3162e', weight: 2, dashArray: '2 5' }).bindTooltip('Sığ ya da dar bölge: elle seyir').addTo(cizim); });
+  map.fitBounds(L.latLngBounds([a, b, ...bc.map(x => x.b)].map(ll)).pad(.2));
+  etiketCiz();
+  const u = [];
+  if (yas > 3) u.push(`Tahmin ${sure(yas)} önce alındı, yenisi indirilemedi. İnternete bağlanınca yeniden hesapla.`);
+  if (bc.some(x => x.dar)) u.push('Kırmızı kesikli bölümler dar ya da sığ geçit. Derinlik verisi burada güvenilir değil: resmî haritaya bakarak elle geç.');
+  const hb = bc.reduce((m, x) => x.enH > m.enH ? x : m);
+  if (Math.round(hb.enH) >= HAMLE_SERT) u.push(`${Math.round(hb.enH) >= 34 ? 'Fırtına kuvvetinde hamle' : 'Sert hamle'}: ${bc.indexOf(hb) + 1}. bacakta ${say(hb.enH, 0)} knota çıkıyor (${saat(hb.enHt)}). ${Math.round(hb.enH) >= 34 ? 'Bu saatte çıkma.' : 'Aşağıdaki kalkış saatlerinde hamleye de bak.'}`);
+  if (r.enJ >= 2.6) u.push('Rotanın bir bölümünde deniz bu tekne için sert. Çıkışı ertelemeyi düşün.');
+  if (r.risk > .4) u.push('Kıçtan gelen dik dalgalarla savrulma riski var.');
+  const sat = (ad, x) => `<tr><th scope="row">${ad}</th><td>${say(x.mil)} mil</td><td>${sure(x.sure)}</td><td><span class="nokta" style="background:${renk(x.J)}"></span>${etiket(x.J)}</td><td>${say(x.enY)}°</td><td>${say(x.enH, 0)} kn</td></tr>`;
+  $('#sonuc').innerHTML = `<p class="baslik"><span class="nokta" style="background:${renk(r.J)}"></span>${etiket(r.J)}: ${say(r.mil)} mil, ${sure(r.sure)}</p>
+  <p>Kalkış ${saat(r.kalkis)}, varış ${saat(r.varis)}.</p>${u.map(x => `<p class="dikkat">${x}</p>`).join('')}
+  <div class="tablo" tabindex="0" role="region" aria-labelledby="c1"><table><caption id="c1">Bacaklar</caption><thead><tr><th>#</th><th>Rota</th><th>Hız</th><th>Mil</th><th>Konfor</th><th>Rüzgâr ve dalga</th></tr></thead><tbody>${bc.map((x, i) => { const [p, q] = x.hava.dalga, d = p.H >= q.H ? p : q;
+    return `<tr><th scope="row">${i + 1}</th><td>${String(Math.round(x.yon) % 360).padStart(3, '0')}°</td><td class="hiz">${say(x.V, 0)} kn</td><td>${say(x.mil)}</td><td><span class="nokta" style="background:${renk(x.J)}"></span>${x.dar ? 'Dar geçit' : etiket(x.J)}</td><td class="hd"><span>Rüzgâr ${say(Math.hypot(x.hava.ru, x.hava.rv), 0)} kn, hamle <b class="${Math.round(x.enH) >= HAMLE_SERT ? 'sert' : ''}">${say(x.enH, 0)}</b>, ${goreliYon(gelis(x.hava.ru, x.hava.rv), x.yon)}</span><span>Dalga ${say(Math.hypot(p.H, q.H))} m, ${say(d.T)} sn, ${goreliYon(gelis(d.u, d.v), x.yon)}</span></td></tr>`; }).join('')}</tbody></table></div>
+  ${kk ? `<div class="tablo" tabindex="0" role="region" aria-labelledby="c2"><table><caption id="c2">Karşılaştırma</caption><thead><tr><th></th><th>Yol</th><th>Süre</th><th>Konfor</th><th>Yalpa</th><th>Hamle</th></tr></thead><tbody>${sat('Önerilen', r)}${sat('En kısa, seyir hızı', kk)}</tbody></table></div>` : ''}
+  <div id="saatler"><h2>Kalkış saati</h2><p class="ipucu">Diğer saatler hesaplanıyor…</p></div>
+  <p class="ipucu">Rota gerçek kuzeye göre, hız suya göredir. En az derinlik ${say(emniyet)} m. Kullanılan yalpa süresi ${say(yalpa)} sn. Yalpa ortalama (RMS) değerdir, tek tek dalgalarda iki katını aşabilir.</p>`;
+  $('#sonuc').hidden = false; durum(''); if (matchMedia('(width < 800px)').matches) $('#sonuc').scrollIntoView({ block: 'start' });
+}
+function saatler(l) {
+  const e = $('#saatler'); if (!e) return; if (!l.length) { e.remove(); return; }
+  const en = l.reduce((a, b) => b.J < a.J - .02 ? b : a);
+  e.innerHTML = `<div class="tablo" tabindex="0" role="region" aria-labelledby="c3"><table><caption id="c3">Kalkış saati</caption><thead><tr><th>Kalkış</th><th>Süre</th><th>Hamle</th><th>Konfor</th><th></th></tr></thead><tbody>${l.map(x => `<tr class="${x === en ? 'en' : ''}"><th scope="row">${saat(x.kalkis)}</th><td>${sure(x.sure)}</td><td class="${Math.round(x.enH) >= HAMLE_SERT ? 'sert' : ''}">${say(x.enH, 0)} kn</td><td><span class="nokta" style="background:${renk(x.J)}"></span>${etiket(x.J)} (${say(x.J)})${x === en ? ', en rahat' : ''}</td><td>${x.d ? `<button type="button" data-d="${x.kalkis}">Seç</button>` : 'Seçili'}</td></tr>`).join('')}</tbody></table></div><p class="ipucu">Parantezdeki sayı sarsıntı puanıdır, düşük olan daha rahattır.</p>`;
+  e.querySelectorAll('button').forEach(b => b.onclick = () => { k.value = yerel(+b.dataset.d * 3600e3); okCiz(); hesapla(); });
+}
+
+// Telefona kurulum
+navigator.serviceWorker?.register('sw.js').catch(e => console.warn('Çevrimdışı destek açılamadı', e));
+let kurulum; const kurulu = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); kurulum = e; $('#kur').hidden = false; });
+addEventListener('appinstalled', () => $('#kur').hidden = true);
+$('#kur').onclick = async () => { await kurulum?.prompt(); kurulum = null; $('#kur').hidden = true; };
+if (!kurulu && 'standalone' in navigator && navigator.maxTouchPoints > 1) $('#kurios').hidden = false;
