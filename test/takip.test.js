@@ -1,0 +1,10 @@
+import test from 'node:test'; import assert from 'node:assert/strict';
+import { rotadaKonum, sapmaSiniri, hareket } from '../public/takip.js'; import { mesafe } from '../public/motor.js';
+const N = (lat, lon) => ({ lat, lon }), bck = (a, b, V, yon) => { const mil = mesafe(a, b); return { a, b, V, sog: V, mil, yon, t0: 0, t1: mil / V, dar: false }; };
+const A = N(36.8, 27.5), B = N(36.6, 27.5), C = N(36.6, 28.0), bc = [bck(A, B, 12, 180), bck(B, C, 18, 90)];
+const ya = (x, y, e) => assert.ok(Math.abs(x - y) <= e, x + ' ~ ' + y);
+test('kalan yol, süre ve sonraki dönüş', () => { const k = rotadaKonum(bc, N(36.7, 27.5)); assert.equal(k.i, 0); ya(k.sapma, 0, 1e-6); ya(k.donuse, 6, .01); ya(k.kalan, 6 + bc[1].mil, .01); ya(k.sure, .5 + bc[1].mil / 18, .01); assert.equal(k.sonraki.yon, 90); });
+test('sapma miktarı ve tarafı', () => { let k = rotadaKonum(bc, N(36.7, 27.51)); ya(k.sapma, .48, .01); assert.equal(k.taraf, 'iskelede'); assert.equal(rotadaKonum(bc, N(36.7, 27.49)).taraf, 'sancakta'); assert.equal(rotadaKonum(bc, N(36.61, 27.8), 1).taraf, 'iskelede'); });
+test('bacak geçişi, başlangıç ve varış', () => { assert.equal(rotadaKonum(bc, N(36.6, 27.52), 0).i, 1); assert.equal(rotadaKonum(bc, B, 1).i, 1); assert.ok(rotadaKonum(bc, N(36.82, 27.5)).basta); assert.ok(rotadaKonum(bc, N(36.6005, 27.9995), 1).vardi); assert.ok(!rotadaKonum(bc, N(36.6, 27.9), 1).vardi); });
+test('sürat ve yön telefondan, yoksa noktalardan', () => { const g = [{ ...A, t: 0 }, { lat: 36.8 - 1 / 600, lon: 27.5, t: 20000 }]; let h = hareket(g, { speed: null, heading: null }); ya(h.hiz, 18, .1); ya(h.yon, 180, .1); h = hareket(g, { speed: 5.14444, heading: 90 }); ya(h.hiz, 10, .01); assert.equal(h.yon, 90); assert.equal(hareket(g, { speed: 0, heading: NaN }).yon, null); });
+test('dar geçitte uyarı daha erken, kaba GPS\'te daha geç', () => { assert.ok(sapmaSiniri({ dar: true }, 10) < sapmaSiniri({ dar: false }, 10)); assert.ok(sapmaSiniri({ dar: false }, 1000) > .3); });
